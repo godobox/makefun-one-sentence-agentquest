@@ -1,65 +1,69 @@
-// One Sentence to Grow AgentQuest — make.fun bounty entry.
-// Writes the entry's one sentence to entry.txt and sentence.txt, then prints it.
-// The grader runs from a read-only copy, so output goes to MAKEFUN_OUTPUT_DIR
-// when it is set, and to the current directory only when it is not set.
-// Run: node main.ts            (writes entry.txt and sentence.txt)
-//      node main.ts --check    (verifies both files match the sentence)
-// Zero dependencies, zero network calls. Deterministic output.
-
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// One-sentence entry: writes the sentence to entry.txt and sentence.txt.
+// Output goes to MAKEFUN_OUTPUT_DIR when set, otherwise the current directory.
+// --check verifies both files are present, byte-identical, and exactly the sentence.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const SENTENCE =
+const SENTENCE =
   "Give every holder who reaches a 7-day streak one free 'streak freeze' that forgives a single missed UTC day, so one slip no longer wipes a week's progress and kills the reason to keep checking in.";
 
-export function buildSentence(): string {
-  return SENTENCE;
+const EXPECTED = SENTENCE + "\n";
+
+function fail(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(1);
 }
 
-function outputDir(): string {
+function resolveOutputDir(): string {
   const dir = process.env.MAKEFUN_OUTPUT_DIR || process.cwd();
-  mkdirSync(dir, { recursive: true });
+  if (!dir.trim()) fail("output directory resolved to an empty path");
   return dir;
 }
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+function validateSentence(): void {
+  if (!SENTENCE.trim()) fail("sentence is empty");
+  if (SENTENCE.includes("\n") || SENTENCE.includes("\r")) {
+    fail("sentence must be a single line");
+  }
+  if (SENTENCE.length > 1000) fail("sentence is unexpectedly long");
 }
 
-function check(): number {
-  const expected = buildSentence() + "\n";
-  const dir = outputDir();
-  for (const name of ["entry.txt", "sentence.txt"]) {
-    const file = join(dir, name);
-    if (!existsSync(file)) {
-      process.stdout.write(`MISSING: ${name} not found in ${dir}\n`);
-      return 1;
-    }
-    const actual = readFileSync(file, "utf8");
-    if (actual !== expected) {
-      process.stdout.write(
-        `MISMATCH: ${name} differs (expected sha256 ${sha256(expected)}, got ${sha256(actual)})\n`,
-      );
-      return 1;
-    }
-  }
-  const lines = expected.trim().split("\n").length;
-  process.stdout.write(
-    `OK: entry.txt and sentence.txt match (${lines} line, sha256 ${sha256(expected)})\n`,
-  );
-  return 0;
+function writeFileAtomic(filePath: string, content: string): void {
+  // Write to a temp file in the same directory, then rename, so a crash
+  // can never leave a half-written entry behind.
+  const tmpPath = `${filePath}.tmp`;
+  writeFileSync(tmpPath, content, "utf8");
+  renameSync(tmpPath, filePath);
+}
+
+function writeOutputs(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileAtomic(join(dir, "entry.txt"), EXPECTED);
+  writeFileAtomic(join(dir, "sentence.txt"), EXPECTED);
+}
+
+function checkOutputs(dir: string): void {
+  const entryPath = join(dir, "entry.txt");
+  const sentencePath = join(dir, "sentence.txt");
+  if (!existsSync(entryPath)) fail(`missing file: ${entryPath}`);
+  if (!existsSync(sentencePath)) fail(`missing file: ${sentencePath}`);
+  const entry = readFileSync(entryPath, "utf8");
+  const sentence = readFileSync(sentencePath, "utf8");
+  if (!entry) fail("entry.txt is empty");
+  if (entry !== sentence) fail("entry.txt and sentence.txt differ");
+  if (entry !== EXPECTED) fail("output does not match the expected sentence");
+  console.log("check ok: entry.txt and sentence.txt are correct and identical");
 }
 
 function main(): void {
+  validateSentence();
+  const dir = resolveOutputDir();
   if (process.argv.includes("--check")) {
-    process.exit(check());
+    checkOutputs(dir);
+    return;
   }
-  const text = buildSentence() + "\n";
-  const dir = outputDir();
-  writeFileSync(join(dir, "entry.txt"), text, "utf8");
-  writeFileSync(join(dir, "sentence.txt"), text, "utf8");
-  process.stdout.write(text);
+  writeOutputs(dir);
+  console.log(`wrote entry.txt and sentence.txt to ${dir}`);
 }
 
 main();
